@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type {
   Task,
@@ -11,22 +11,65 @@ import type {
   EnvSecret,
   TaskStatus,
   TaskPriority,
+  User,
+  UserRole,
+  Area,
 } from '../types';
-import { storage } from '../services/storage';
+import { db, STORE_NAMES, hashPassword } from '../services/database';
 
-export type ActiveView = 'kanban' | 'notes' | 'inbox' | 'queries' | 'metrics' | 'endpoints' | 'vault' | 'settings';
+export type ActiveView =
+  | 'kanban'
+  | 'notes'
+  | 'inbox'
+  | 'queries'
+  | 'metrics'
+  | 'endpoints'
+  | 'vault'
+  | 'users'
+  | 'settings';
+
 export type ThemeMode = 'dark' | 'light';
 
 interface AppContextType {
+  isDbReady: boolean;
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
   // Theme
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
+  // Auth & Session
+  currentUser: User | null;
+  login: (username: string, password: string) => { ok: boolean; error?: string };
+  logout: () => void;
+  changeOwnPassword: (currentPass: string, newPass: string) => { ok: boolean; error?: string };
+  // Users & Areas
+  users: User[];
+  addUser: (data: { username: string; fullName: string; password: string; role: UserRole; areaId: string | null }) => {
+    ok: boolean;
+    error?: string;
+  };
+  updateUser: (
+    id: string,
+    updates: Partial<Omit<User, 'passwordHash'>> & { newPassword?: string }
+  ) => { ok: boolean; error?: string };
+  deleteUser: (id: string) => void;
+  areas: Area[];
+  addArea: (data: { name: string; color: Area['color']; description?: string }) => Area;
+  updateArea: (id: string, updates: Partial<Area>) => void;
+  deleteArea: (id: string) => void;
   // Tasks
   tasks: Task[];
-  addTask: (data: { title: string; description?: string; priority: TaskPriority; status?: TaskStatus; tags: string[]; linkedResourceIds?: string[] }) => Task;
+  addTask: (data: {
+    title: string;
+    description?: string;
+    priority: TaskPriority;
+    status?: TaskStatus;
+    tags: string[];
+    linkedResourceIds?: string[];
+    assignedUserId?: string | null;
+    areaId?: string | null;
+  }) => Task;
   updateTask: (id: string, updates: Partial<Task>) => void;
   moveTask: (id: string, newStatus: TaskStatus) => void;
   deleteTask: (id: string) => void;
@@ -73,7 +116,9 @@ interface AppContextType {
   isVaultUnlocked: boolean;
   setIsVaultUnlocked: (unlocked: boolean) => void;
   // Backup & Reload (HU-13)
-  reloadAllData: () => void;
+  exportDatabase: () => Promise<any>;
+  importDatabase: (data: any) => Promise<void>;
+  wipeWorkspaceData: () => Promise<void>;
   // Global search modal
   isSearchOpen: boolean;
   setIsSearchOpen: (open: boolean) => void;
@@ -85,6 +130,9 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const [isDbReady, setIsDbReady] = useState(false);
+  const dbReadyRef = useRef(false);
+
   const [activeView, setActiveView] = useState<ActiveView>('kanban');
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     try {
@@ -96,23 +144,66 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return 'dark';
   });
 
-  const [tasks, setTasks] = useState<Task[]>(() => storage.getTasks());
-  const [notes, setNotes] = useState<Note[]>(() => storage.getNotes());
-  const [inbox, setInbox] = useState<InboxItem[]>(() => storage.getInbox());
-  const [queries, setQueries] = useState<QuerySnippet[]>(() => storage.getQueries());
-  const [pomodoroSessions, setPomodoroSessions] = useState<PomodoroSession[]>(() => storage.getPomodoroSessions());
-  const [dailyStandups, setDailyStandups] = useState<DailyStandup[]>(() => storage.getDailyStandups());
-  const [endpoints, setEndpoints] = useState<EndpointItem[]>(() => storage.getEndpoints());
-  const [secrets, setSecrets] = useState<EnvSecret[]>(() => storage.getSecrets());
-  const [vaultPin, setVaultPinState] = useState<string>(() => storage.getVaultPin());
+  const [users, setUsers] = useState<User[]>([]);
+  const [areas, setAreas] = useState<Area[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [queries, setQueries] = useState<QuerySnippet[]>([]);
+  const [pomodoroSessions, setPomodoroSessions] = useState<PomodoroSession[]>([]);
+  const [dailyStandups, setDailyStandups] = useState<DailyStandup[]>([]);
+  const [endpoints, setEndpoints] = useState<EndpointItem[]>([]);
+  const [secrets, setSecrets] = useState<EnvSecret[]>([]);
+  const [vaultPin, setVaultPinState] = useState<string>('1234');
   const [isVaultUnlocked, setIsVaultUnlocked] = useState<boolean>(false);
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(() => {
-    const initialNotes = storage.getNotes();
-    return initialNotes.length > 0 ? initialNotes[0].id : null;
-  });
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Initialize IndexedDB once
+  useEffect(() => {
+    let cancelled = false;
+    db.init()
+      .then(data => {
+        if (cancelled) return;
+        setUsers(data.users);
+        setAreas(data.areas);
+        setTasks(data.tasks);
+        setNotes(data.notes);
+        setInbox(data.inbox);
+        setQueries(data.queries);
+        setDailyStandups(data.dailyStandups);
+        setPomodoroSessions(data.pomodoroSessions);
+        setEndpoints(data.endpoints);
+        setSecrets(data.secrets);
+        setVaultPinState(data.vaultPin);
+        setSelectedNoteId(data.notes.length > 0 ? data.notes[0].id : null);
+
+        const savedSessionId = db.getSessionUserId();
+        if (savedSessionId) {
+          const validUser = data.users.find(u => u.id === savedSessionId && u.active);
+          if (validUser) {
+            setCurrentUserId(validUser.id);
+          } else {
+            db.setSessionUserId(null);
+          }
+        }
+
+        dbReadyRef.current = true;
+        setIsDbReady(true);
+      })
+      .catch(err => {
+        console.error('Error initializing IndexedDB:', err);
+        dbReadyRef.current = true;
+        setIsDbReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Sync theme to document root & localStorage
   useEffect(() => {
@@ -132,38 +223,51 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const setTheme = (next: ThemeMode) => setThemeState(next);
   const toggleTheme = () => setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
 
-  // Sync data to localStorage
+  // Sync stores to IndexedDB once ready
   useEffect(() => {
-    storage.saveTasks(tasks);
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.USERS, users);
+  }, [users]);
+
+  useEffect(() => {
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.AREAS, areas);
+  }, [areas]);
+
+  useEffect(() => {
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.TASKS, tasks);
   }, [tasks]);
 
   useEffect(() => {
-    storage.saveNotes(notes);
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.NOTES, notes);
   }, [notes]);
 
   useEffect(() => {
-    storage.saveInbox(inbox);
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.INBOX, inbox);
   }, [inbox]);
 
   useEffect(() => {
-    storage.saveQueries(queries);
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.QUERIES, queries);
   }, [queries]);
 
   useEffect(() => {
-    storage.savePomodoroSessions(pomodoroSessions);
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.POMODORO, pomodoroSessions);
   }, [pomodoroSessions]);
 
   useEffect(() => {
-    storage.saveDailyStandups(dailyStandups);
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.DAILY, dailyStandups);
   }, [dailyStandups]);
 
   useEffect(() => {
-    storage.saveEndpoints(endpoints);
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.ENDPOINTS, endpoints);
   }, [endpoints]);
 
   useEffect(() => {
-    storage.saveSecrets(secrets);
+    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.SECRETS, secrets);
   }, [secrets]);
+
+  const currentUser = useMemo(
+    () => users.find(u => u.id === currentUserId && u.active) || null,
+    [users, currentUserId]
+  );
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -172,9 +276,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }, 3000);
   };
 
-  // Keyboard shortcut listener for Ctrl+K / Cmd+K
+  // Keyboard shortcut listener for Ctrl+K / Cmd+K (only when logged in)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!currentUserId) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsSearchOpen(prev => !prev);
@@ -182,7 +287,152 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [currentUserId]);
+
+  // Auth actions
+  const login = (username: string, password: string): { ok: boolean; error?: string } => {
+    const normalized = username.trim().toLowerCase();
+    const user = users.find(u => u.username.toLowerCase() === normalized);
+    if (!user) {
+      return { ok: false, error: 'Usuario no encontrado' };
+    }
+    if (!user.active) {
+      return { ok: false, error: 'Este usuario está desactivado. Contacta al administrador.' };
+    }
+    if (user.passwordHash !== hashPassword(password)) {
+      return { ok: false, error: 'Contraseña incorrecta' };
+    }
+    setCurrentUserId(user.id);
+    db.setSessionUserId(user.id);
+    setActiveView('kanban');
+    showToast(`Bienvenido, ${user.fullName}`);
+    return { ok: true };
+  };
+
+  const logout = () => {
+    setCurrentUserId(null);
+    db.setSessionUserId(null);
+    setIsVaultUnlocked(false);
+    setIsSearchOpen(false);
+    showToast('Sesión cerrada');
+  };
+
+  const changeOwnPassword = (currentPass: string, newPass: string): { ok: boolean; error?: string } => {
+    if (!currentUser) return { ok: false, error: 'Sin sesión activa' };
+    if (currentUser.passwordHash !== hashPassword(currentPass)) {
+      return { ok: false, error: 'La contraseña actual no coincide' };
+    }
+    if (newPass.length < 4) {
+      return { ok: false, error: 'La nueva contraseña debe tener al menos 4 caracteres' };
+    }
+    setUsers(prev =>
+      prev.map(u => (u.id === currentUser.id ? { ...u, passwordHash: hashPassword(newPass) } : u))
+    );
+    showToast('Contraseña actualizada');
+    return { ok: true };
+  };
+
+  // Users management
+  const addUser = (data: {
+    username: string;
+    fullName: string;
+    password: string;
+    role: UserRole;
+    areaId: string | null;
+  }): { ok: boolean; error?: string } => {
+    const cleanUsername = data.username.trim().toLowerCase().replace(/\s+/g, '');
+    if (!cleanUsername) return { ok: false, error: 'El nombre de usuario es obligatorio' };
+    if (users.some(u => u.username.toLowerCase() === cleanUsername)) {
+      return { ok: false, error: `El usuario "${cleanUsername}" ya existe` };
+    }
+    if (data.password.length < 4) {
+      return { ok: false, error: 'La contraseña debe tener al menos 4 caracteres' };
+    }
+
+    const newUser: User = {
+      id: 'user-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      username: cleanUsername,
+      fullName: data.fullName.trim() || cleanUsername,
+      passwordHash: hashPassword(data.password),
+      role: data.role,
+      areaId: data.areaId,
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    setUsers(prev => [...prev, newUser]);
+    showToast(`Usuario ${newUser.username} creado`);
+    return { ok: true };
+  };
+
+  const updateUser = (
+    id: string,
+    updates: Partial<Omit<User, 'passwordHash'>> & { newPassword?: string }
+  ): { ok: boolean; error?: string } => {
+    if (updates.username) {
+      const clean = updates.username.trim().toLowerCase().replace(/\s+/g, '');
+      if (users.some(u => u.id !== id && u.username.toLowerCase() === clean)) {
+        return { ok: false, error: `El usuario "${clean}" ya está en uso` };
+      }
+      updates.username = clean;
+    }
+
+    if (updates.newPassword !== undefined && updates.newPassword.length > 0 && updates.newPassword.length < 4) {
+      return { ok: false, error: 'La contraseña debe tener al menos 4 caracteres' };
+    }
+
+    setUsers(prev =>
+      prev.map(u => {
+        if (u.id !== id) return u;
+        const { newPassword, ...rest } = updates;
+        return {
+          ...u,
+          ...rest,
+          passwordHash: newPassword ? hashPassword(newPassword) : u.passwordHash,
+        };
+      })
+    );
+    showToast('Usuario actualizado');
+    return { ok: true };
+  };
+
+  const deleteUser = (id: string) => {
+    if (id === currentUserId) {
+      showToast('No puedes eliminar tu propio usuario con sesión activa');
+      return;
+    }
+    setUsers(prev => prev.filter(u => u.id !== id));
+    // Unassign tasks pointing to removed user
+    setTasks(prev =>
+      prev.map(t => (t.assignedUserId === id ? { ...t, assignedUserId: null } : t))
+    );
+    showToast('Usuario eliminado');
+  };
+
+  // Areas management
+  const addArea = (data: { name: string; color: Area['color']; description?: string }): Area => {
+    const newArea: Area = {
+      id: 'area-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      name: data.name.trim(),
+      color: data.color,
+      description: data.description?.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    setAreas(prev => [...prev, newArea]);
+    showToast(`Área "${newArea.name}" creada`);
+    return newArea;
+  };
+
+  const updateArea = (id: string, updates: Partial<Area>) => {
+    setAreas(prev => prev.map(a => (a.id === id ? { ...a, ...updates } : a)));
+    showToast('Área actualizada');
+  };
+
+  const deleteArea = (id: string) => {
+    setAreas(prev => prev.filter(a => a.id !== id));
+    setUsers(prev => prev.map(u => (u.areaId === id ? { ...u, areaId: null } : u)));
+    setTasks(prev => prev.map(t => (t.areaId === id ? { ...t, areaId: null } : t)));
+    showToast('Área eliminada');
+  };
 
   // Compute active streak globally
   const currentStreak = useMemo(() => {
@@ -224,8 +474,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     status?: TaskStatus;
     tags: string[];
     linkedResourceIds?: string[];
+    assignedUserId?: string | null;
+    areaId?: string | null;
   }): Task => {
     const status = data.status || 'todo';
+    const assignedUserId =
+      data.assignedUserId !== undefined ? data.assignedUserId : currentUser?.id || null;
+    const assignedUser = users.find(u => u.id === assignedUserId);
+    const areaId =
+      data.areaId !== undefined
+        ? data.areaId
+        : assignedUser?.areaId || currentUser?.areaId || null;
+
     const newTask: Task = {
       id: 'task-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       title: data.title,
@@ -234,6 +494,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       status,
       tags: data.tags,
       linkedResourceIds: data.linkedResourceIds || [],
+      assignedUserId,
+      areaId,
+      createdByUserId: currentUser?.id || null,
       createdAt: new Date().toISOString(),
       completedAt: status === 'done' ? new Date().toISOString() : null,
     };
@@ -479,32 +742,66 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const changeVaultPin = (newPin: string) => {
-    storage.setVaultPin(newPin);
+    db.setMeta('vault_pin', newPin);
     setVaultPinState(newPin);
     showToast('PIN de la bóveda actualizado');
   };
 
-  // Reload all data (HU-13)
-  const reloadAllData = () => {
-    setTasks(storage.getTasks());
-    setNotes(storage.getNotes());
-    setInbox(storage.getInbox());
-    setQueries(storage.getQueries());
-    setDailyStandups(storage.getDailyStandups());
-    setPomodoroSessions(storage.getPomodoroSessions());
-    setEndpoints(storage.getEndpoints());
-    setSecrets(storage.getSecrets());
-    showToast('Datos sincronizados correctamente');
+  // Database export / import / wipe
+  const exportDatabase = async () => {
+    return db.exportAllData();
+  };
+
+  const importDatabase = async (data: any) => {
+    await db.importAllData(data);
+    const reloaded = await db.init();
+    setUsers(reloaded.users);
+    setAreas(reloaded.areas);
+    setTasks(reloaded.tasks);
+    setNotes(reloaded.notes);
+    setInbox(reloaded.inbox);
+    setQueries(reloaded.queries);
+    setDailyStandups(reloaded.dailyStandups);
+    setPomodoroSessions(reloaded.pomodoroSessions);
+    setEndpoints(reloaded.endpoints);
+    setSecrets(reloaded.secrets);
+  };
+
+  const wipeWorkspaceData = async () => {
+    await db.clearWorkspaceData(true);
+    setTasks([]);
+    setNotes([]);
+    setInbox([]);
+    setQueries([]);
+    setDailyStandups([]);
+    setPomodoroSessions([]);
+    setEndpoints([]);
+    setSecrets([]);
+    setSelectedNoteId(null);
+    showToast('Datos del workspace restablecidos desde 0');
   };
 
   return (
     <AppContext.Provider
       value={{
+        isDbReady,
         activeView,
         setActiveView,
         theme,
         setTheme,
         toggleTheme,
+        currentUser,
+        login,
+        logout,
+        changeOwnPassword,
+        users,
+        addUser,
+        updateUser,
+        deleteUser,
+        areas,
+        addArea,
+        updateArea,
+        deleteArea,
         tasks,
         addTask,
         updateTask,
@@ -546,7 +843,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         changeVaultPin,
         isVaultUnlocked,
         setIsVaultUnlocked,
-        reloadAllData,
+        exportDatabase,
+        importDatabase,
+        wipeWorkspaceData,
         isSearchOpen,
         setIsSearchOpen,
         toastMessage,

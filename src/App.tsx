@@ -10,11 +10,39 @@ import { QueriesView } from './components/queries/QueriesView';
 import { MetricsView } from './components/metrics/MetricsView';
 import { EndpointsView } from './components/endpoints/EndpointsView';
 import { VaultView } from './components/vault/VaultView';
+import { UsersAreasView } from './components/users/UsersAreasView';
 import { SettingsView } from './components/settings/SettingsView';
 import { GlobalSearchModal } from './components/search/GlobalSearchModal';
+import { LoginScreen } from './components/auth/LoginScreen';
+import { Loader2, Layers } from 'lucide-react';
 
 const MainLayout: React.FC = () => {
-  const { activeView } = useApp();
+  const { isDbReady, currentUser, activeView } = useApp();
+
+  if (!isDbReady) {
+    return (
+      <div className="ambient-canvas min-h-screen flex flex-col items-center justify-center p-6 text-slate-900 dark:text-white">
+        <div className="liquid-glass-elevated rounded-3xl p-8 flex flex-col items-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-white shadow-lg">
+            <Layers className="w-6 h-6" />
+          </div>
+          <div className="flex items-center gap-2.5 text-sm font-semibold">
+            <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
+            <span>Cargando base de datos DevHubDB...</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <>
+        <LoginScreen />
+        <Toast />
+      </>
+    );
+  }
 
   return (
     <div className="ambient-canvas relative flex h-screen overflow-hidden text-slate-900 dark:text-slate-100 transition-colors duration-300">
@@ -43,6 +71,7 @@ const MainLayout: React.FC = () => {
             {activeView === 'endpoints' && <EndpointsView />}
             {activeView === 'vault' && <VaultView />}
             {activeView === 'metrics' && <MetricsView />}
+            {activeView === 'users' && <UsersAreasView />}
             {activeView === 'settings' && <SettingsView />}
           </main>
         </div>

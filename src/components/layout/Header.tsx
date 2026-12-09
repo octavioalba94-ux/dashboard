@@ -15,17 +15,20 @@ import {
   Settings,
   Sun,
   Moon,
+  Users,
+  LogOut,
 } from 'lucide-react';
 
 const VIEW_TITLES: Record<ActiveView, { title: string; subtitle: string; icon: React.FC<{ className?: string }> }> = {
-  kanban: { title: 'Tablero Kanban', subtitle: 'Flujo de trabajo y tareas', icon: Kanban },
+  kanban: { title: 'Tablero Kanban', subtitle: 'Tareas divididas por usuario y área', icon: Kanban },
   notes: { title: 'Base de Conocimiento', subtitle: 'Apuntes Markdown y bitácora de errores', icon: FileText },
   inbox: { title: 'Bandeja de Entrada', subtitle: 'Captura rápida de ideas y links', icon: Sparkles },
   queries: { title: 'Queries & Comandos', subtitle: 'Biblioteca SQL, Git y Docker', icon: Terminal },
   endpoints: { title: 'Monitor de Endpoints', subtitle: 'Catálogo de APIs y pruebas en vivo', icon: Globe },
   vault: { title: 'Bóveda .env', subtitle: 'Credenciales cifradas con PIN maestro', icon: Lock },
   metrics: { title: 'Métricas & Enfoque', subtitle: 'Pomodoro, racha y cierre diario', icon: Activity },
-  settings: { title: 'Configuración & Respaldo', subtitle: 'Exportación, tema y almacenamiento', icon: Settings },
+  users: { title: 'Usuarios & Áreas', subtitle: 'Gestión de accesos, roles y departamentos', icon: Users },
+  settings: { title: 'Base de Datos & Ajustes', subtitle: 'IndexedDB, respaldo JSON y apariencia', icon: Settings },
 };
 
 const MOBILE_NAV: { id: ActiveView; label: string }[] = [
@@ -36,11 +39,12 @@ const MOBILE_NAV: { id: ActiveView; label: string }[] = [
   { id: 'endpoints', label: 'APIs' },
   { id: 'vault', label: 'Bóveda' },
   { id: 'metrics', label: 'Métricas' },
+  { id: 'users', label: 'Usuarios' },
   { id: 'settings', label: 'Ajustes' },
 ];
 
 export const Header: React.FC = () => {
-  const { activeView, setActiveView, setIsSearchOpen, tasks, theme, toggleTheme } = useApp();
+  const { activeView, setActiveView, setIsSearchOpen, tasks, theme, toggleTheme, logout } = useApp();
   const currentViewMeta = VIEW_TITLES[activeView] || VIEW_TITLES.kanban;
   const ViewIcon = currentViewMeta.icon;
 
@@ -80,7 +84,7 @@ export const Header: React.FC = () => {
           <QuickCaptureBar />
         </div>
 
-        {/* Right controls: Search + Theme Toggle */}
+        {/* Right controls: Search + Theme + Mobile Logout */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => setIsSearchOpen(true)}
@@ -105,6 +109,14 @@ export const Header: React.FC = () => {
             ) : (
               <Moon className="w-4 h-4 text-indigo-600" />
             )}
+          </button>
+
+          <button
+            onClick={logout}
+            className="md:hidden p-2 rounded-xl liquid-glass-subtle text-slate-500 hover:text-rose-500 transition"
+            title="Cerrar sesión"
+          >
+            <LogOut className="w-4 h-4" />
           </button>
         </div>
       </div>

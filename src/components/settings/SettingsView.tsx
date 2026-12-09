@@ -1,6 +1,5 @@
-import React, { useRef } from 'react';
+import React, { useRef, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { storage } from '../../services/storage';
 import {
   Download,
   Upload,
@@ -17,6 +16,8 @@ export const SettingsView: React.FC = () => {
   const {
     theme,
     setTheme,
+    users,
+    areas,
     tasks,
     notes,
     queries,
@@ -25,14 +26,16 @@ export const SettingsView: React.FC = () => {
     pomodoroSessions,
     endpoints,
     secrets,
-    reloadAllData,
+    exportDatabase,
+    importDatabase,
+    wipeWorkspaceData,
     showToast,
   } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleExportBackup = () => {
-    const backupData = storage.exportAllData();
+  const handleExportBackup = async () => {
+    const backupData = await exportDatabase();
     const jsonString = JSON.stringify(backupData, null, 2);
     const blob = new Blob([jsonString], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -52,16 +55,15 @@ export const SettingsView: React.FC = () => {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = event => {
+    reader.onload = async event => {
       try {
         const parsed = JSON.parse(event.target?.result as string);
         if (!parsed || typeof parsed !== 'object') {
           throw new Error('Formato inválido');
         }
 
-        storage.importAllData(parsed);
-        reloadAllData();
-        showToast('¡Copia de seguridad restaurada correctamente!');
+        await importDatabase(parsed);
+        showToast('¡Base de datos restaurada correctamente!');
       } catch (err: any) {
         showToast('Error al importar archivo: ' + (err.message || 'JSON inválido'));
       }
@@ -70,29 +72,39 @@ export const SettingsView: React.FC = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleWipeAllData = () => {
+  const handleWipeAllData = async () => {
     if (
       window.confirm(
-        '¿Confirmas que deseas limpiar todos los datos del workspace y comenzar totalmente desde 0?'
+        '¿Confirmas que deseas limpiar todos los datos operativos (tareas, apuntes, queries, etc.)? Los usuarios y áreas se conservarán.'
       )
     ) {
-      storage.clearAllData();
-      reloadAllData();
-      showToast('Workspace restablecido desde 0');
+      await wipeWorkspaceData();
     }
   };
 
-  // Approximate localStorage payload size in KB
-  const approxBytes = new Blob([JSON.stringify(storage.exportAllData())]).size;
-  const approxKb = (approxBytes / 1024).toFixed(1);
+  const approxKb = useMemo(() => {
+    const payload = JSON.stringify({
+      users,
+      areas,
+      tasks,
+      notes,
+      queries,
+      inbox,
+      dailyStandups,
+      pomodoroSessions,
+      endpoints,
+      secrets,
+    });
+    return (new Blob([payload]).size / 1024).toFixed(1);
+  }, [users, areas, tasks, notes, queries, inbox, dailyStandups, pomodoroSessions, endpoints, secrets]);
 
   const summaryItems = [
+    { label: 'Usuarios', count: users.length },
+    { label: 'Áreas', count: areas.length },
     { label: 'Tareas', count: tasks.length },
     { label: 'Apuntes', count: notes.length },
     { label: 'Queries', count: queries.length },
     { label: 'Inbox', count: inbox.length },
-    { label: 'Pomodoros', count: pomodoroSessions.length },
-    { label: 'Standups', count: dailyStandups.length },
     { label: 'Endpoints', count: endpoints.length },
     { label: 'Secretos', count: secrets.length },
   ];
@@ -100,18 +112,24 @@ export const SettingsView: React.FC = () => {
   return (
     <div className="max-w-4xl mx-auto space-y-5">
       {/* Header Info */}
-      <div className="liquid-glass rounded-2xl p-6 flex items-center gap-4">
-        <div className="p-3 bg-indigo-500/15 border border-indigo-500/25 rounded-2xl text-indigo-600 dark:text-indigo-400">
-          <Database className="w-6 h-6" />
+      <div className="liquid-glass rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="p-3 bg-indigo-500/15 border border-indigo-500/25 rounded-2xl text-indigo-600 dark:text-indigo-400">
+            <Database className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Base de Datos IndexedDB y Respaldo
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              Motor persistente <strong>DevHubDB</strong> en el navegador con exportación/importación JSON.
+            </p>
+          </div>
         </div>
-        <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Configuración y Respaldo de Datos
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Personaliza el tema Liquid Glass, exporta tu base de datos local en JSON y gestiona tu almacenamiento.
-          </p>
-        </div>
+
+        <span className="text-xs font-mono font-semibold px-3 py-1.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 self-start sm:self-auto">
+          ● IndexedDB Activa
+        </span>
       </div>
 
       {/* Theme Selector */}
@@ -178,7 +196,6 @@ export const SettingsView: React.FC = () => {
 
       {/* Backup and Restore Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Export Card */}
         <div className="liquid-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-bold text-sm">
@@ -186,7 +203,7 @@ export const SettingsView: React.FC = () => {
               <span>Exportar Respaldo (HU-13)</span>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Descarga un archivo <code className="font-mono">.json</code> con todas tus tareas, apuntes, queries, endpoints, secretos y métricas.
+              Descarga toda la base de datos (<code className="font-mono">.json</code>), incluyendo usuarios, áreas, tareas, apuntes, queries y métricas.
             </p>
           </div>
 
@@ -199,7 +216,6 @@ export const SettingsView: React.FC = () => {
           </button>
         </div>
 
-        {/* Import Card */}
         <div className="liquid-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-sm">
@@ -207,7 +223,7 @@ export const SettingsView: React.FC = () => {
               <span>Restaurar Copia</span>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Carga un archivo de respaldo previo para restaurar tus datos en este equipo o migrar desde otro navegador.
+              Carga un respaldo <code className="font-mono">.json</code> para restaurar la base de datos en este equipo o navegador.
             </p>
           </div>
 
@@ -235,7 +251,7 @@ export const SettingsView: React.FC = () => {
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <HardDrive className="w-4.5 h-4.5 text-indigo-500 dark:text-indigo-400" />
-            <span>Resumen de Datos en el Workspace</span>
+            <span>Tablas en DevHubDB</span>
           </h3>
           <span className="text-xs font-mono font-semibold px-2.5 py-1 rounded-full liquid-glass-subtle text-slate-600 dark:text-slate-300">
             Tamaño: {approxKb} KB
@@ -255,12 +271,11 @@ export const SettingsView: React.FC = () => {
           ))}
         </div>
 
-        {/* Reset / Clean to 0 */}
         <div className="pt-4 border-t border-slate-900/10 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <span className="text-sm font-bold text-rose-600 dark:text-rose-400">Limpiar Todo</span>
+            <span className="text-sm font-bold text-rose-600 dark:text-rose-400">Limpiar Datos Operativos</span>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Elimina todos los datos guardados en LocalStorage para empezar desde 0.
+              Vacía tareas, apuntes, queries y métricas conservando tus usuarios y áreas.
             </p>
           </div>
 
@@ -269,7 +284,7 @@ export const SettingsView: React.FC = () => {
             className="flex items-center gap-2 px-4 py-2 bg-rose-500/12 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/25 rounded-xl text-xs font-semibold transition self-start sm:self-auto"
           >
             <Trash2 className="w-4 h-4" />
-            <span>Limpiar Workspace (Desde 0)</span>
+            <span>Limpiar Datos</span>
           </button>
         </div>
       </div>

@@ -1,6 +1,27 @@
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
 export type TaskPriority = 'high' | 'medium' | 'low';
 
+export type UserRole = 'admin' | 'member';
+
+export interface Area {
+  id: string;
+  name: string;
+  color: 'indigo' | 'emerald' | 'amber' | 'rose' | 'sky' | 'purple';
+  description?: string;
+  createdAt: string;
+}
+
+export interface User {
+  id: string;
+  username: string;
+  fullName: string;
+  passwordHash: string;
+  role: UserRole;
+  areaId: string | null;
+  active: boolean;
+  createdAt: string;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -11,6 +32,9 @@ export interface Task {
   createdAt: string; // ISO string
   completedAt?: string | null; // ISO string
   linkedResourceIds?: string[]; // IDs of linked notes or queries
+  assignedUserId?: string | null;
+  areaId?: string | null;
+  createdByUserId?: string | null;
 }
 
 export type NoteType = 'note' | 'error_log';
@@ -82,4 +106,3 @@ export interface DailyStandup {
   blockers: string;
   createdAt: string;
 }
-

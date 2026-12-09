@@ -13,6 +13,8 @@ import {
   ExternalLink,
   Plus,
   Search,
+  Users,
+  Building2,
 } from 'lucide-react';
 
 interface TaskModalProps {
@@ -24,6 +26,9 @@ interface TaskModalProps {
 
 export const TaskModal: React.FC<TaskModalProps> = ({ task, isOpen, onClose, defaultStatus = 'todo' }) => {
   const {
+    currentUser,
+    users,
+    areas,
     addTask,
     updateTask,
     deleteTask,
@@ -37,6 +42,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, isOpen, onClose, def
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [status, setStatus] = useState<TaskStatus>(defaultStatus);
+  const [assignedUserId, setAssignedUserId] = useState<string>('');
+  const [areaId, setAreaId] = useState<string>('');
   const [tagInput, setTagInput] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [linkedResourceIds, setLinkedResourceIds] = useState<string[]>([]);
@@ -50,6 +57,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, isOpen, onClose, def
       setDescription(task.description || '');
       setPriority(task.priority);
       setStatus(task.status);
+      setAssignedUserId(task.assignedUserId || '');
+      setAreaId(task.areaId || '');
       setTags(task.tags || []);
       setLinkedResourceIds(task.linkedResourceIds || []);
     } else {
@@ -57,15 +66,27 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, isOpen, onClose, def
       setDescription('');
       setPriority('medium');
       setStatus(defaultStatus);
+      setAssignedUserId(currentUser?.id || '');
+      setAreaId(currentUser?.areaId || areas[0]?.id || '');
       setTags(['#Feature']);
       setLinkedResourceIds([]);
     }
     setTagInput('');
     setIsAttaching(false);
     setAttachSearchQuery('');
-  }, [task, defaultStatus, isOpen]);
+  }, [task, defaultStatus, isOpen, currentUser, areas]);
 
   if (!isOpen) return null;
+
+  const handleAssigneeChange = (newUserId: string) => {
+    setAssignedUserId(newUserId);
+    if (newUserId) {
+      const found = users.find(u => u.id === newUserId);
+      if (found?.areaId) {
+        setAreaId(found.areaId);
+      }
+    }
+  };
 
   const handleAddTag = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ',') {
@@ -124,6 +145,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, isOpen, onClose, def
         description: description.trim(),
         priority,
         status,
+        assignedUserId: assignedUserId || null,
+        areaId: areaId || null,
         tags,
         linkedResourceIds,
       });
@@ -133,6 +156,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, isOpen, onClose, def
         description: description.trim(),
         priority,
         status,
+        assignedUserId: assignedUserId || null,
+        areaId: areaId || null,
         tags,
         linkedResourceIds,
       });
@@ -241,6 +266,47 @@ export const TaskModal: React.FC<TaskModalProps> = ({ task, isOpen, onClose, def
               onChange={e => setDescription(e.target.value)}
               className="w-full px-3.5 py-2.5 liquid-glass-subtle rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 resize-none"
             />
+          </div>
+
+          {/* Division by User & Area */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
+                <Users className="w-3.5 h-3.5 text-indigo-500" />
+                Usuario asignado
+              </label>
+              <select
+                value={assignedUserId}
+                onChange={e => handleAssigneeChange(e.target.value)}
+                className="w-full px-3.5 py-2.5 liquid-glass-subtle rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+              >
+                <option value="" className="dark:bg-slate-900">Sin asignar</option>
+                {users.map(u => (
+                  <option key={u.id} value={u.id} className="dark:bg-slate-900">
+                    {u.fullName} (@{u.username})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
+                <Building2 className="w-3.5 h-3.5 text-indigo-500" />
+                Área responsable
+              </label>
+              <select
+                value={areaId}
+                onChange={e => setAreaId(e.target.value)}
+                className="w-full px-3.5 py-2.5 liquid-glass-subtle rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+              >
+                <option value="" className="dark:bg-slate-900">Sin área</option>
+                {areas.map(a => (
+                  <option key={a.id} value={a.id} className="dark:bg-slate-900">
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
