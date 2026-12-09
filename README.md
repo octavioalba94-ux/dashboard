@@ -102,3 +102,13 @@ npm run dev
 ```
 http://localhost:5173/
 ```
+
+## 🚀 Publicación en GitHub Pages
+
+Generar la versión estática con:
+
+```bash
+npm run build:docs
+```
+
+Configurar GitHub Pages para publicar desde la carpeta `/docs` de la rama. Si Pages sirve la raíz del repositorio, `index.html` redirige al build de `docs/`.
