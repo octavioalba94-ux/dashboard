@@ -1,6 +1,6 @@
 # DevHub — Workspace de Productividad del Desarrollador
 
-Un centro de comando y productividad local, moderno y offline-first diseñado específicamente para programadores, estudiantes técnicos y profesionales del desarrollo de software.
+Un centro de comando y productividad moderno para programadores, estudiantes técnicos y profesionales del desarrollo de software. Usa Supabase para compartir cuentas y datos entre equipos.
 
 Desarrollado con **React 19**, **TypeScript**, **Vite** y **Tailwind CSS v4**.
 
@@ -77,7 +77,7 @@ Desarrollado con **React 19**, **TypeScript**, **Vite** y **Tailwind CSS v4**.
 - **Iconografía:** Lucide React
 - **Markdown & Sintaxis:** `react-markdown`, `remark-gfm`, `rehype-highlight`, `highlight.js` (tema Atom One Dark)
 - **Efectos:** `canvas-confetti`
-- **Almacenamiento:** LocalStorage con arquitectura extensible para IndexedDB
+- **Base de datos y autenticación:** Supabase (Postgres + Auth + Realtime)
 
 ---
 
@@ -111,4 +111,38 @@ Generar la versión estática con:
 npm run build:docs
 ```
 
-Configurar GitHub Pages para publicar desde la carpeta `/docs` de la rama. La aplicación se abre en la raíz del sitio (`/dashboard/`); no es necesario agregar `/docs/` a la URL.
+Configurar GitHub Pages para desplegar mediante **GitHub Actions**. La aplicación se abre en la raíz del sitio (`/dashboard/`); no es necesario agregar `/docs/` a la URL.
+
+## ☁️ Base compartida Supabase
+
+Supabase es necesario para iniciar sesión desde varios equipos y compartir tareas, apuntes, usuarios, áreas y demás datos. El login mantiene el nombre de usuario; internamente se usa una identidad de Supabase sin correo real. Por eso no hay recuperación por email: el administrador restablece contraseñas desde la gestión de usuarios. Todos los usuarios activos comparten el workspace, incluida la bóveda de secretos; el PIN de la bóveda solo bloquea la interfaz y no cifra ni separa los secretos de otros usuarios.
+
+1. Crea un proyecto en Supabase y ejecuta `supabase/migrations/20261209140000_shared_workspace.sql` desde **SQL Editor**.
+2. En **Authentication → Users**, crea el primer usuario con el email interno `admin@accounts.devhub.invalid`, confirma el email y define una contraseña segura.
+3. En **SQL Editor**, crea su perfil de administrador:
+
+   ```sql
+   insert into public.profiles (id, username, full_name, role, area_id)
+   select id, 'admin', 'Administrador', 'admin', 'area-general'
+   from auth.users
+   where email = 'admin@accounts.devhub.invalid'
+   on conflict (id) do update
+     set username = excluded.username,
+         role = 'admin',
+         active = true;
+   ```
+
+4. Instala y configura [Supabase CLI](https://supabase.com/docs/guides/cli), enlaza el proyecto y publica la función segura de administración:
+
+   ```bash
+   supabase login
+   supabase link --project-ref TU_PROJECT_REF
+   supabase functions deploy manage-users
+   ```
+
+   La función usa la clave de servicio desde el entorno protegido de Supabase; nunca la agregues al código ni al frontend.
+5. Copia `.env.example` a `.env.local` y completa `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` con los datos de **Project Settings → API**.
+6. Agrega esos mismos dos valores como secretos del repositorio de GitHub con los nombres `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`. El flujo `Deploy DevHub to GitHub Pages` los utiliza al compilar.
+7. Inicia sesión como `admin` en el sitio y crea las demás cuentas desde **Gestión de Usuarios**. Esas cuentas podrán iniciar sesión con su usuario y contraseña en cualquier equipo.
+
+Antes de cambiar a Supabase, exporta un respaldo desde la versión anterior si necesitas conservar sus tareas y apuntes. Luego inicia sesión en la nueva versión e importa el JSON desde **Ajustes**. Por seguridad, los usuarios del respaldo antiguo no se importan: créalos de nuevo para que Supabase administre sus contraseñas.

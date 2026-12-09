@@ -15,7 +15,6 @@ export interface User {
   id: string;
   username: string;
   fullName: string;
-  passwordHash: string;
   role: UserRole;
   areaId: string | null;
   active: boolean;

@@ -61,6 +61,7 @@ export const UsersAreasView: React.FC = () => {
   const [formRole, setFormRole] = useState<UserRole>('member');
   const [formAreaId, setFormAreaId] = useState<string>('');
   const [userFormError, setUserFormError] = useState<string | null>(null);
+  const [isSavingUser, setIsSavingUser] = useState(false);
 
   // Area Modal state
   const [isAreaModalOpen, setIsAreaModalOpen] = useState(false);
@@ -96,36 +97,41 @@ export const UsersAreasView: React.FC = () => {
     setIsUserModalOpen(true);
   };
 
-  const handleSaveUser = (e: React.FormEvent) => {
+  const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setUserFormError(null);
+    setIsSavingUser(true);
 
-    if (editingUser) {
-      const res = updateUser(editingUser.id, {
-        username: formUsername,
-        fullName: formFullName,
-        role: formRole,
-        areaId: formAreaId || null,
-        newPassword: formPassword.trim() ? formPassword.trim() : undefined,
-      });
-      if (!res.ok) {
-        setUserFormError(res.error || 'Error al actualizar');
-        return;
+    try {
+      if (editingUser) {
+        const res = await updateUser(editingUser.id, {
+          username: formUsername,
+          fullName: formFullName,
+          role: formRole,
+          areaId: formAreaId || null,
+          newPassword: formPassword.trim() ? formPassword.trim() : undefined,
+        });
+        if (!res.ok) {
+          setUserFormError(res.error || 'Error al actualizar');
+          return;
+        }
+      } else {
+        const res = await addUser({
+          username: formUsername,
+          fullName: formFullName,
+          password: formPassword,
+          role: formRole,
+          areaId: formAreaId || null,
+        });
+        if (!res.ok) {
+          setUserFormError(res.error || 'Error al crear');
+          return;
+        }
       }
-    } else {
-      const res = addUser({
-        username: formUsername,
-        fullName: formFullName,
-        password: formPassword,
-        role: formRole,
-        areaId: formAreaId || null,
-      });
-      if (!res.ok) {
-        setUserFormError(res.error || 'Error al crear');
-        return;
-      }
+      setIsUserModalOpen(false);
+    } finally {
+      setIsSavingUser(false);
     }
-    setIsUserModalOpen(false);
   };
 
   const openCreateArea = () => {
@@ -163,9 +169,9 @@ export const UsersAreasView: React.FC = () => {
     setIsAreaModalOpen(false);
   };
 
-  const handleChangeOwnPassword = (e: React.FormEvent) => {
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = changeOwnPassword(currPass, newPass);
+    const res = await changeOwnPassword(currPass, newPass);
     if (res.ok) {
       setPassMsg({ ok: true, text: 'Contraseña actualizada correctamente' });
       setCurrPass('');
@@ -233,7 +239,7 @@ export const UsersAreasView: React.FC = () => {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Cuentas registradas en DevHubDB
+              Cuentas registradas en Supabase
             </span>
             {isAdmin && (
               <button
@@ -288,7 +294,9 @@ export const UsersAreasView: React.FC = () => {
                         {u.id !== currentUser?.id && (
                           <button
                             onClick={() => {
-                              updateUser(u.id, { active: !u.active });
+                                void updateUser(u.id, { active: !u.active }).then(result => {
+                                  if (!result.ok) showToast(result.error || 'No se pudo actualizar el usuario');
+                                });
                             }}
                             className="p-2 text-slate-400 hover:text-amber-500 hover:bg-amber-500/10 rounded-xl transition"
                             title={u.active ? 'Desactivar acceso' : 'Reactivar acceso'}
@@ -300,7 +308,7 @@ export const UsersAreasView: React.FC = () => {
                           <button
                             onClick={() => {
                               if (window.confirm(`¿Eliminar al usuario "${u.username}"?`)) {
-                                deleteUser(u.id);
+                                void deleteUser(u.id);
                               }
                             }}
                             className="p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 rounded-xl transition"
@@ -581,7 +589,7 @@ export const UsersAreasView: React.FC = () => {
                 <input
                   type="password"
                   required={!editingUser}
-                  placeholder="Mínimo 4 caracteres"
+                  placeholder="Mínimo 8 caracteres"
                   value={formPassword}
                   onChange={e => setFormPassword(e.target.value)}
                   className="w-full px-3.5 py-2.5 liquid-glass-subtle rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
@@ -636,9 +644,10 @@ export const UsersAreasView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
+                  disabled={isSavingUser}
                   className="px-5 py-2 bg-gradient-to-r from-indigo-600 to-indigo-500 text-white rounded-xl text-sm font-semibold shadow-md"
                 >
-                  {editingUser ? 'Guardar Cambios' : 'Crear Usuario'}
+                  {isSavingUser ? 'Guardando...' : editingUser ? 'Guardar Cambios' : 'Crear Usuario'}
                 </button>
               </div>
             </form>

@@ -83,7 +83,7 @@ export const Sidebar: React.FC = () => {
               DevHub
             </span>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium leading-tight mt-1">
-              IndexedDB Workspace
+              Supabase Workspace
             </span>
           </div>
         </div>

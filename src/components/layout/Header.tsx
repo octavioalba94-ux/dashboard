@@ -28,7 +28,7 @@ const VIEW_TITLES: Record<ActiveView, { title: string; subtitle: string; icon: R
   vault: { title: 'Bóveda .env', subtitle: 'Credenciales cifradas con PIN maestro', icon: Lock },
   metrics: { title: 'Métricas & Enfoque', subtitle: 'Pomodoro, racha y cierre diario', icon: Activity },
   users: { title: 'Usuarios & Áreas', subtitle: 'Gestión de accesos, roles y departamentos', icon: Users },
-  settings: { title: 'Base de Datos & Ajustes', subtitle: 'IndexedDB, respaldo JSON y apariencia', icon: Settings },
+  settings: { title: 'Base de Datos & Ajustes', subtitle: 'Supabase, respaldo JSON y apariencia', icon: Settings },
 };
 
 const MOBILE_NAV: { id: ActiveView; label: string }[] = [

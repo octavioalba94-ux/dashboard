@@ -3,19 +3,23 @@ import { useApp } from '../../context/AppContext';
 import { Layers, Lock, User, Eye, EyeOff, ArrowRight, Sun, Moon, Database, AlertCircle } from 'lucide-react';
 
 export const LoginScreen: React.FC = () => {
-  const { login, theme, toggleTheme } = useApp();
+  const { login, theme, toggleTheme, databaseError } = useApp();
 
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res = login(username, password);
-    if (!res.ok) {
-      setError(res.error || 'Credenciales inválidas');
+    setIsSubmitting(true);
+    try {
+      const res = await login(username, password);
+      if (!res.ok) setError(res.error || 'Credenciales inválidas');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -61,6 +65,12 @@ export const LoginScreen: React.FC = () => {
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
+          {databaseError && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-700 dark:text-amber-200">
+              {databaseError}
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5">
               Usuario
@@ -121,22 +131,19 @@ export const LoginScreen: React.FC = () => {
 
           <button
             type="submit"
+            disabled={isSubmitting || Boolean(databaseError)}
             className="w-full py-3 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white rounded-xl text-sm font-bold shadow-lg shadow-indigo-500/30 ring-1 ring-white/20 transition active:scale-[0.99] flex items-center justify-center gap-2"
           >
-            <span>Entrar al Workspace</span>
+            <span>{isSubmitting ? 'Conectando...' : 'Entrar al Workspace'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
 
-        {/* Footer DB & Access Hint */}
+        {/* Shared database information */}
         <div className="pt-4 border-t border-slate-900/10 dark:border-white/10 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <span className="flex items-center gap-1.5 font-mono">
             <Database className="w-3.5 h-3.5 text-emerald-500" />
-            IndexedDB: DevHubDB
-          </span>
-          <span className="font-mono">
-            Acceso inicial: <strong className="text-slate-700 dark:text-slate-200">admin</strong> /{' '}
-            <strong className="text-slate-700 dark:text-slate-200">1234</strong>
+            Supabase: workspace compartido
           </span>
         </div>
       </div>

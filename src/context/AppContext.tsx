@@ -15,7 +15,8 @@ import type {
   UserRole,
   Area,
 } from '../types';
-import { db, STORE_NAMES, hashPassword } from '../services/database';
+import { cloudDatabase, type WorkspaceSnapshot } from '../services/cloudDatabase';
+import { supabaseConfigError } from '../services/supabase';
 
 export type ActiveView =
   | 'kanban'
@@ -32,6 +33,7 @@ export type ThemeMode = 'dark' | 'light';
 
 interface AppContextType {
   isDbReady: boolean;
+  databaseError: string | null;
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
   // Theme
@@ -40,24 +42,29 @@ interface AppContextType {
   toggleTheme: () => void;
   // Auth & Session
   currentUser: User | null;
-  login: (username: string, password: string) => { ok: boolean; error?: string };
-  logout: () => void;
-  changeOwnPassword: (currentPass: string, newPass: string) => { ok: boolean; error?: string };
+  login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  logout: () => Promise<void>;
+  changeOwnPassword: (currentPass: string, newPass: string) => Promise<{ ok: boolean; error?: string }>;
   // Users & Areas
   users: User[];
-  addUser: (data: { username: string; fullName: string; password: string; role: UserRole; areaId: string | null }) => {
-    ok: boolean;
-    error?: string;
-  };
+  addUser: (data: {
+    username: string;
+    fullName: string;
+    password: string;
+    role: UserRole;
+    areaId: string | null;
+  }) => Promise<{ ok: boolean; error?: string }>;
   updateUser: (
     id: string,
-    updates: Partial<Omit<User, 'passwordHash'>> & { newPassword?: string }
-  ) => { ok: boolean; error?: string };
-  deleteUser: (id: string) => void;
+    updates: Partial<Pick<User, 'username' | 'fullName' | 'role' | 'areaId' | 'active'>> & {
+      newPassword?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteUser: (id: string) => Promise<void>;
   areas: Area[];
   addArea: (data: { name: string; color: Area['color']; description?: string }) => Area;
   updateArea: (id: string, updates: Partial<Area>) => void;
-  deleteArea: (id: string) => void;
+  deleteArea: (id: string) => Promise<void>;
   // Tasks
   tasks: Task[];
   addTask: (data: {
@@ -117,7 +124,7 @@ interface AppContextType {
   setIsVaultUnlocked: (unlocked: boolean) => void;
   // Backup & Reload (HU-13)
   exportDatabase: () => Promise<any>;
-  importDatabase: (data: any) => Promise<void>;
+  importDatabase: (data: unknown) => Promise<void>;
   wipeWorkspaceData: () => Promise<void>;
   // Global search modal
   isSearchOpen: boolean;
@@ -131,7 +138,11 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [isDbReady, setIsDbReady] = useState(false);
-  const dbReadyRef = useRef(false);
+  const [databaseError, setDatabaseError] = useState<string | null>(supabaseConfigError);
+  const workspaceLoadedRef = useRef(false);
+  const skipWorkspaceSyncRef = useRef(false);
+  const workspaceSnapshotRef = useRef<WorkspaceSnapshot | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const [activeView, setActiveView] = useState<ActiveView>('kanban');
   const [theme, setThemeState] = useState<ThemeMode>(() => {
@@ -163,43 +174,59 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Initialize IndexedDB once
+  const applyWorkspace = (workspace: WorkspaceSnapshot) => {
+    workspaceSnapshotRef.current = workspace;
+    workspaceLoadedRef.current = true;
+    skipWorkspaceSyncRef.current = true;
+    setAreas(workspace.areas);
+    setTasks(workspace.tasks);
+    setNotes(workspace.notes);
+    setInbox(workspace.inbox);
+    setQueries(workspace.queries);
+    setDailyStandups(workspace.dailyStandups);
+    setPomodoroSessions(workspace.pomodoroSessions);
+    setEndpoints(workspace.endpoints);
+    setSecrets(workspace.secrets);
+    setVaultPinState(workspace.vaultPin);
+    setSelectedNoteId(workspace.notes.length > 0 ? workspace.notes[0].id : null);
+  };
+
+  const applyAccount = (account: {
+    profile: User;
+    users: User[];
+    workspace: WorkspaceSnapshot;
+  }) => {
+    setUsers(account.users);
+    setCurrentUserId(account.profile.id);
+    applyWorkspace(account.workspace);
+    setDatabaseError(null);
+  };
+
+  // Restore the authenticated Supabase session on this device.
   useEffect(() => {
     let cancelled = false;
-    db.init()
-      .then(data => {
-        if (cancelled) return;
-        setUsers(data.users);
-        setAreas(data.areas);
-        setTasks(data.tasks);
-        setNotes(data.notes);
-        setInbox(data.inbox);
-        setQueries(data.queries);
-        setDailyStandups(data.dailyStandups);
-        setPomodoroSessions(data.pomodoroSessions);
-        setEndpoints(data.endpoints);
-        setSecrets(data.secrets);
-        setVaultPinState(data.vaultPin);
-        setSelectedNoteId(data.notes.length > 0 ? data.notes[0].id : null);
-
-        const savedSessionId = db.getSessionUserId();
-        if (savedSessionId) {
-          const validUser = data.users.find(u => u.id === savedSessionId && u.active);
-          if (validUser) {
-            setCurrentUserId(validUser.id);
-          } else {
-            db.setSessionUserId(null);
-          }
+    const restore = async () => {
+      try {
+        if (supabaseConfigError) {
+          setDatabaseError(supabaseConfigError);
+          return;
         }
+        const account = await cloudDatabase.restoreSession();
+        if (!cancelled && account) applyAccount(account);
+      } catch (error) {
+        console.error('Error restoring Supabase session:', error);
+        if (!cancelled) {
+          setDatabaseError(null);
+          setToastMessage(
+            error instanceof Error ? error.message : 'No se pudo restaurar la sesión de Supabase'
+          );
+        }
+      } finally {
+        if (!cancelled) setIsDbReady(true);
+      }
+    };
 
-        dbReadyRef.current = true;
-        setIsDbReady(true);
-      })
-      .catch(err => {
-        console.error('Error initializing IndexedDB:', err);
-        dbReadyRef.current = true;
-        setIsDbReady(true);
-      });
+    void restore();
     return () => {
       cancelled = true;
     };
@@ -223,46 +250,55 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const setTheme = (next: ThemeMode) => setThemeState(next);
   const toggleTheme = () => setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
 
-  // Sync stores to IndexedDB once ready
+  // Persist deltas so concurrent devices do not replace unrelated records.
   useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.USERS, users);
-  }, [users]);
+    if (!currentUserId || !workspaceLoadedRef.current) return;
+    if (skipWorkspaceSyncRef.current) {
+      skipWorkspaceSyncRef.current = false;
+      return;
+    }
 
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.AREAS, areas);
-  }, [areas]);
+    const next: WorkspaceSnapshot = {
+      areas,
+      tasks,
+      notes,
+      inbox,
+      queries,
+      dailyStandups,
+      pomodoroSessions,
+      endpoints,
+      secrets,
+      vaultPin,
+    };
+    const timer = setTimeout(() => {
+      saveQueueRef.current = saveQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          const previous = workspaceSnapshotRef.current;
+          if (!previous) return;
+          await cloudDatabase.saveWorkspaceDiff(previous, next);
+          workspaceSnapshotRef.current = next;
+        })
+        .catch(error => {
+          console.error('Error saving shared workspace:', error);
+          setToastMessage('No se pudieron sincronizar los cambios. Revisa tu conexión.');
+        });
+    }, 350);
 
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.TASKS, tasks);
-  }, [tasks]);
-
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.NOTES, notes);
-  }, [notes]);
-
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.INBOX, inbox);
-  }, [inbox]);
-
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.QUERIES, queries);
-  }, [queries]);
-
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.POMODORO, pomodoroSessions);
-  }, [pomodoroSessions]);
-
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.DAILY, dailyStandups);
-  }, [dailyStandups]);
-
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.ENDPOINTS, endpoints);
-  }, [endpoints]);
-
-  useEffect(() => {
-    if (dbReadyRef.current) db.replaceAll(STORE_NAMES.SECRETS, secrets);
-  }, [secrets]);
+    return () => clearTimeout(timer);
+  }, [
+    currentUserId,
+    areas,
+    tasks,
+    notes,
+    inbox,
+    queries,
+    dailyStandups,
+    pomodoroSessions,
+    endpoints,
+    secrets,
+    vaultPin,
+  ]);
 
   const currentUser = useMemo(
     () => users.find(u => u.id === currentUserId && u.active) || null,
@@ -275,6 +311,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setToastMessage(prev => (prev === msg ? null : prev));
     }, 3000);
   };
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    let cancelled = false;
+    const unsubscribe = cloudDatabase.subscribe(
+      snapshot => {
+        if (!cancelled) applyWorkspace(snapshot);
+      },
+      nextUsers => {
+        if (cancelled) return;
+        setUsers(nextUsers);
+        if (!nextUsers.some(user => user.id === currentUserId && user.active)) {
+          void cloudDatabase.signOut().catch(error => console.error('Error closing disabled session:', error));
+          setCurrentUserId(null);
+          workspaceLoadedRef.current = false;
+          setIsVaultUnlocked(false);
+          setIsSearchOpen(false);
+        }
+      },
+      error => {
+        console.error('Supabase realtime error:', error);
+        setToastMessage('No se pudo actualizar la sincronización en tiempo real.');
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [currentUserId]);
 
   // Keyboard shortcut listener for Ctrl+K / Cmd+K (only when logged in)
   useEffect(() => {
@@ -290,114 +356,135 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [currentUserId]);
 
   // Auth actions
-  const login = (username: string, password: string): { ok: boolean; error?: string } => {
-    const normalized = username.trim().toLowerCase();
-    const user = users.find(u => u.username.toLowerCase() === normalized);
-    if (!user) {
-      return { ok: false, error: 'Usuario no encontrado' };
+  const login = async (username: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const account = await cloudDatabase.signIn(username, password);
+      applyAccount(account);
+      setActiveView('kanban');
+      setIsVaultUnlocked(false);
+      showToast(`Bienvenido, ${account.profile.fullName}`);
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'No se pudo iniciar sesión',
+      };
     }
-    if (!user.active) {
-      return { ok: false, error: 'Este usuario está desactivado. Contacta al administrador.' };
-    }
-    if (user.passwordHash !== hashPassword(password)) {
-      return { ok: false, error: 'Contraseña incorrecta' };
-    }
-    setCurrentUserId(user.id);
-    db.setSessionUserId(user.id);
-    setActiveView('kanban');
-    showToast(`Bienvenido, ${user.fullName}`);
-    return { ok: true };
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await cloudDatabase.signOut();
+    } catch (error) {
+      console.error('Error closing Supabase session:', error);
+      showToast('No se pudo cerrar la sesión remota');
+    }
     setCurrentUserId(null);
-    db.setSessionUserId(null);
+    setUsers([]);
+    workspaceLoadedRef.current = false;
+    workspaceSnapshotRef.current = null;
     setIsVaultUnlocked(false);
     setIsSearchOpen(false);
     showToast('Sesión cerrada');
   };
 
-  const changeOwnPassword = (currentPass: string, newPass: string): { ok: boolean; error?: string } => {
+  const changeOwnPassword = async (
+    currentPass: string,
+    newPass: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     if (!currentUser) return { ok: false, error: 'Sin sesión activa' };
-    if (currentUser.passwordHash !== hashPassword(currentPass)) {
-      return { ok: false, error: 'La contraseña actual no coincide' };
+    try {
+      await cloudDatabase.changePassword(currentUser.username, currentPass, newPass);
+      showToast('Contraseña actualizada');
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'No se pudo cambiar la contraseña',
+      };
     }
-    if (newPass.length < 4) {
-      return { ok: false, error: 'La nueva contraseña debe tener al menos 4 caracteres' };
-    }
-    setUsers(prev =>
-      prev.map(u => (u.id === currentUser.id ? { ...u, passwordHash: hashPassword(newPass) } : u))
-    );
-    showToast('Contraseña actualizada');
-    return { ok: true };
   };
 
   // Users management
-  const addUser = (data: {
+  const addUser = async (data: {
     username: string;
     fullName: string;
     password: string;
     role: UserRole;
     areaId: string | null;
-  }): { ok: boolean; error?: string } => {
+  }): Promise<{ ok: boolean; error?: string }> => {
     const cleanUsername = data.username.trim().toLowerCase().replace(/\s+/g, '');
-    if (!cleanUsername) return { ok: false, error: 'El nombre de usuario es obligatorio' };
+    if (!/^[a-z0-9._-]{3,30}$/.test(cleanUsername)) {
+      return { ok: false, error: 'El usuario debe tener entre 3 y 30 caracteres válidos' };
+    }
     if (users.some(u => u.username.toLowerCase() === cleanUsername)) {
       return { ok: false, error: `El usuario "${cleanUsername}" ya existe` };
     }
-    if (data.password.length < 4) {
-      return { ok: false, error: 'La contraseña debe tener al menos 4 caracteres' };
+    if (data.password.length < 8) {
+      return { ok: false, error: 'La contraseña debe tener al menos 8 caracteres' };
     }
 
-    const newUser: User = {
-      id: 'user-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      username: cleanUsername,
-      fullName: data.fullName.trim() || cleanUsername,
-      passwordHash: hashPassword(data.password),
-      role: data.role,
-      areaId: data.areaId,
-      active: true,
-      createdAt: new Date().toISOString(),
-    };
-    setUsers(prev => [...prev, newUser]);
-    showToast(`Usuario ${newUser.username} creado`);
-    return { ok: true };
+    try {
+      const newUser = await cloudDatabase.createUser({
+        ...data,
+        username: cleanUsername,
+        fullName: data.fullName.trim() || cleanUsername,
+      });
+      setUsers(prev => [...prev.filter(user => user.id !== newUser.id), newUser]);
+      showToast(`Usuario ${newUser.username} creado`);
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'No se pudo crear el usuario',
+      };
+    }
   };
 
-  const updateUser = (
+  const updateUser = async (
     id: string,
-    updates: Partial<Omit<User, 'passwordHash'>> & { newPassword?: string }
-  ): { ok: boolean; error?: string } => {
+    updates: Partial<Pick<User, 'username' | 'fullName' | 'role' | 'areaId' | 'active'>> & {
+      newPassword?: string;
+    }
+  ): Promise<{ ok: boolean; error?: string }> => {
     if (updates.username) {
       const clean = updates.username.trim().toLowerCase().replace(/\s+/g, '');
+      if (!/^[a-z0-9._-]{3,30}$/.test(clean)) {
+        return { ok: false, error: 'El usuario debe tener entre 3 y 30 caracteres válidos' };
+      }
       if (users.some(u => u.id !== id && u.username.toLowerCase() === clean)) {
         return { ok: false, error: `El usuario "${clean}" ya está en uso` };
       }
       updates.username = clean;
     }
 
-    if (updates.newPassword !== undefined && updates.newPassword.length > 0 && updates.newPassword.length < 4) {
-      return { ok: false, error: 'La contraseña debe tener al menos 4 caracteres' };
+    if (updates.newPassword && updates.newPassword.length < 8) {
+      return { ok: false, error: 'La contraseña debe tener al menos 8 caracteres' };
     }
 
-    setUsers(prev =>
-      prev.map(u => {
-        if (u.id !== id) return u;
-        const { newPassword, ...rest } = updates;
-        return {
-          ...u,
-          ...rest,
-          passwordHash: newPassword ? hashPassword(newPassword) : u.passwordHash,
-        };
-      })
-    );
-    showToast('Usuario actualizado');
-    return { ok: true };
+    try {
+      const updatedUser = await cloudDatabase.updateUser(id, updates);
+      setUsers(prev => prev.map(user => (user.id === id ? updatedUser : user)));
+      showToast('Usuario actualizado');
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'No se pudo actualizar el usuario',
+      };
+    }
   };
 
-  const deleteUser = (id: string) => {
+  const deleteUser = async (id: string) => {
     if (id === currentUserId) {
       showToast('No puedes eliminar tu propio usuario con sesión activa');
+      return;
+    }
+    try {
+      await cloudDatabase.deleteUser(id);
+    } catch (error) {
+      console.error('Error deleting user:', error);
+      showToast(error instanceof Error ? error.message : 'No se pudo eliminar el usuario');
       return;
     }
     setUsers(prev => prev.filter(u => u.id !== id));
@@ -427,9 +514,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Área actualizada');
   };
 
-  const deleteArea = (id: string) => {
+  const deleteArea = async (id: string) => {
+    const usersInArea = users.filter(user => user.areaId === id);
+    try {
+      const updatedUsers = await Promise.all(
+        usersInArea.map(user => cloudDatabase.updateUser(user.id, { areaId: null }))
+      );
+      if (updatedUsers.length) {
+        setUsers(prev =>
+          prev.map(user => updatedUsers.find(updated => updated.id === user.id) ?? user)
+        );
+      }
+    } catch (error) {
+      console.error('Error unassigning users from area:', error);
+      showToast(error instanceof Error ? error.message : 'No se pudieron desasignar los usuarios');
+      return;
+    }
+
     setAreas(prev => prev.filter(a => a.id !== id));
-    setUsers(prev => prev.map(u => (u.areaId === id ? { ...u, areaId: null } : u)));
     setTasks(prev => prev.map(t => (t.areaId === id ? { ...t, areaId: null } : t)));
     showToast('Área eliminada');
   };
@@ -742,49 +844,58 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const changeVaultPin = (newPin: string) => {
-    db.setMeta('vault_pin', newPin);
     setVaultPinState(newPin);
     showToast('PIN de la bóveda actualizado');
   };
 
   // Database export / import / wipe
   const exportDatabase = async () => {
-    return db.exportAllData();
+    return cloudDatabase.exportAllData(users, workspaceSnapshotRef.current ?? {
+      areas,
+      tasks,
+      notes,
+      inbox,
+      queries,
+      dailyStandups,
+      pomodoroSessions,
+      endpoints,
+      secrets,
+      vaultPin,
+    });
   };
 
-  const importDatabase = async (data: any) => {
-    await db.importAllData(data);
-    const reloaded = await db.init();
-    setUsers(reloaded.users);
-    setAreas(reloaded.areas);
-    setTasks(reloaded.tasks);
-    setNotes(reloaded.notes);
-    setInbox(reloaded.inbox);
-    setQueries(reloaded.queries);
-    setDailyStandups(reloaded.dailyStandups);
-    setPomodoroSessions(reloaded.pomodoroSessions);
-    setEndpoints(reloaded.endpoints);
-    setSecrets(reloaded.secrets);
+  const importDatabase = async (data: unknown) => {
+    const current = workspaceSnapshotRef.current;
+    if (!current) throw new Error('No hay una sesión conectada a la base compartida');
+    const imported = await cloudDatabase.importAllData(data, current, users);
+    applyWorkspace(imported);
+    showToast('Datos importados y sincronizados con Supabase');
   };
 
   const wipeWorkspaceData = async () => {
-    await db.clearWorkspaceData(true);
-    setTasks([]);
-    setNotes([]);
-    setInbox([]);
-    setQueries([]);
-    setDailyStandups([]);
-    setPomodoroSessions([]);
-    setEndpoints([]);
-    setSecrets([]);
-    setSelectedNoteId(null);
-    showToast('Datos del workspace restablecidos desde 0');
+    const current = workspaceSnapshotRef.current;
+    if (!current) throw new Error('No hay una sesión conectada a la base compartida');
+    const cleared: WorkspaceSnapshot = {
+      ...current,
+      tasks: [],
+      notes: [],
+      inbox: [],
+      queries: [],
+      dailyStandups: [],
+      pomodoroSessions: [],
+      endpoints: [],
+      secrets: [],
+    };
+    await cloudDatabase.saveWorkspaceDiff(current, cleared);
+    applyWorkspace(cleared);
+    showToast('Datos compartidos del workspace restablecidos');
   };
 
   return (
     <AppContext.Provider
       value={{
         isDbReady,
+        databaseError,
         activeView,
         setActiveView,
         theme,

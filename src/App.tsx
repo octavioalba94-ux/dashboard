@@ -28,7 +28,7 @@ const MainLayout: React.FC = () => {
           </div>
           <div className="flex items-center gap-2.5 text-sm font-semibold">
             <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
-            <span>Cargando base de datos DevHubDB...</span>
+            <span>Conectando con la base compartida...</span>
           </div>
         </div>
       </div>

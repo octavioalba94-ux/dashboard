@@ -119,16 +119,16 @@ export const SettingsView: React.FC = () => {
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Base de Datos IndexedDB y Respaldo
+              Base de Datos Compartida y Respaldo
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              Motor persistente <strong>DevHubDB</strong> en el navegador con exportación/importación JSON.
+              Datos compartidos en <strong>Supabase</strong> con exportación/importación JSON.
             </p>
           </div>
         </div>
 
         <span className="text-xs font-mono font-semibold px-3 py-1.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 self-start sm:self-auto">
-          ● IndexedDB Activa
+          ● Supabase activo
         </span>
       </div>
 
@@ -223,7 +223,7 @@ export const SettingsView: React.FC = () => {
               <span>Restaurar Copia</span>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Carga un respaldo <code className="font-mono">.json</code> para restaurar la base de datos en este equipo o navegador.
+              Carga un respaldo <code className="font-mono">.json</code> para restaurar datos en el workspace compartido.
             </p>
           </div>
 
@@ -251,7 +251,7 @@ export const SettingsView: React.FC = () => {
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <HardDrive className="w-4.5 h-4.5 text-indigo-500 dark:text-indigo-400" />
-            <span>Tablas en DevHubDB</span>
+            <span>Datos en Supabase</span>
           </h3>
           <span className="text-xs font-mono font-semibold px-2.5 py-1 rounded-full liquid-glass-subtle text-slate-600 dark:text-slate-300">
             Tamaño: {approxKb} KB
@@ -275,7 +275,7 @@ export const SettingsView: React.FC = () => {
           <div>
             <span className="text-sm font-bold text-rose-600 dark:text-rose-400">Limpiar Datos Operativos</span>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Vacía tareas, apuntes, queries y métricas conservando tus usuarios y áreas.
+              Vacía para todos los usuarios las tareas, apuntes, queries y métricas, conservando las cuentas y áreas.
             </p>
           </div>
 
