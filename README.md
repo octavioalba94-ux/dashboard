@@ -111,4 +111,4 @@ Generar la versión estática con:
 npm run build:docs
 ```
 
-Configurar GitHub Pages para publicar desde la carpeta `/docs` de la rama. Si Pages sirve la raíz del repositorio, `.nojekyll` permite publicar también los archivos de `docs/` e `index.html` redirige al build cuando la app fuente no puede montarse.
+Configurar GitHub Pages para publicar desde la carpeta `/docs` de la rama. La aplicación se abre en la raíz del sitio (`/dashboard/`); no es necesario agregar `/docs/` a la URL.
