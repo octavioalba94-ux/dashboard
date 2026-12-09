@@ -28,6 +28,7 @@ export const SettingsView: React.FC = () => {
     secrets,
     exportDatabase,
     importDatabase,
+    importLocalTasks,
     wipeWorkspaceData,
     showToast,
   } = useApp();
@@ -70,6 +71,23 @@ export const SettingsView: React.FC = () => {
     };
     reader.readAsText(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleImportLocalTasks = async () => {
+    try {
+      const count = await importLocalTasks();
+      showToast(
+        count
+          ? `Se importaron ${count} tareas locales al workspace compartido`
+          : 'No hay tareas locales nuevas para importar en este equipo'
+      );
+    } catch (error) {
+      showToast(
+        `No se pudieron importar las tareas locales: ${
+          error instanceof Error ? error.message : 'Error desconocido'
+        }`
+      );
+    }
   };
 
   const handleWipeAllData = async () => {
@@ -195,7 +213,7 @@ export const SettingsView: React.FC = () => {
       </div>
 
       {/* Backup and Restore Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         <div className="liquid-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-bold text-sm">
@@ -243,6 +261,26 @@ export const SettingsView: React.FC = () => {
               <span>Seleccionar Archivo</span>
             </button>
           </div>
+        </div>
+
+        <div className="liquid-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 font-bold text-sm">
+              <HardDrive className="w-4.5 h-4.5" />
+              <span>Migrar tareas de este equipo</span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              Agrega al workspace las tareas guardadas localmente en este navegador. Las tareas compartidas existentes se conservan.
+            </p>
+          </div>
+
+          <button
+            onClick={() => void handleImportLocalTasks()}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 liquid-glass-subtle hover:bg-white/80 dark:hover:bg-white/10 text-slate-800 dark:text-slate-100 rounded-xl text-sm font-semibold transition active:scale-95"
+          >
+            <HardDrive className="w-4 h-4" />
+            <span>Importar tareas locales</span>
+          </button>
         </div>
       </div>
 

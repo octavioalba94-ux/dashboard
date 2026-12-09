@@ -146,3 +146,5 @@ Supabase es necesario para iniciar sesión desde varios equipos y compartir tare
 7. Inicia sesión como `admin` en el sitio y crea las demás cuentas desde **Gestión de Usuarios**. Esas cuentas podrán iniciar sesión con su usuario y contraseña en cualquier equipo.
 
 Antes de cambiar a Supabase, exporta un respaldo desde la versión anterior si necesitas conservar sus tareas y apuntes. Luego inicia sesión en la nueva versión e importa el JSON desde **Ajustes**. Por seguridad, los usuarios del respaldo antiguo no se importan: créalos de nuevo para que Supabase administre sus contraseñas.
+
+Si las tareas antiguas siguen guardadas en el navegador de un equipo, inicia sesión en DevHub desde ese equipo y usa **Ajustes → Migrar tareas de este equipo → Importar tareas locales**. Se agregarán las tareas locales que no existan ya en Supabase, sin borrar las tareas compartidas.

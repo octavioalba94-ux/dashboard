@@ -17,6 +17,7 @@ import type {
 } from '../types';
 import { cloudDatabase, type WorkspaceSnapshot } from '../services/cloudDatabase';
 import { supabaseConfigError } from '../services/supabase';
+import { storage } from '../services/storage';
 
 export type ActiveView =
   | 'kanban'
@@ -125,6 +126,7 @@ interface AppContextType {
   // Backup & Reload (HU-13)
   exportDatabase: () => Promise<any>;
   importDatabase: (data: unknown) => Promise<void>;
+  importLocalTasks: () => Promise<number>;
   wipeWorkspaceData: () => Promise<void>;
   // Global search modal
   isSearchOpen: boolean;
@@ -281,7 +283,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         })
         .catch(error => {
           console.error('Error saving shared workspace:', error);
-          setToastMessage('No se pudieron sincronizar los cambios. Revisa tu conexión.');
+          const reason = error instanceof Error ? `: ${error.message}` : '';
+          setToastMessage(`No se pudieron sincronizar los cambios${reason}`);
         });
     }, 350);
 
@@ -872,6 +875,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Datos importados y sincronizados con Supabase');
   };
 
+  const importLocalTasks = async () => {
+    const current = workspaceSnapshotRef.current;
+    if (!current) throw new Error('No hay una sesión conectada a la base compartida');
+
+    const knownIds = new Set(current.tasks.map(task => task.id));
+    const localTasks = storage.getTasks().filter(task => !knownIds.has(task.id));
+    if (!localTasks.length) return 0;
+
+    const next = { ...current, tasks: [...current.tasks, ...localTasks] };
+    await cloudDatabase.saveWorkspaceDiff(current, next);
+    workspaceSnapshotRef.current = next;
+    skipWorkspaceSyncRef.current = true;
+    setTasks(next.tasks);
+    return localTasks.length;
+  };
+
   const wipeWorkspaceData = async () => {
     const current = workspaceSnapshotRef.current;
     if (!current) throw new Error('No hay una sesión conectada a la base compartida');
@@ -956,6 +975,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setIsVaultUnlocked,
         exportDatabase,
         importDatabase,
+        importLocalTasks,
         wipeWorkspaceData,
         isSearchOpen,
         setIsSearchOpen,
