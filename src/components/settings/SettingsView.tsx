@@ -1,0 +1,278 @@
+import React, { useRef } from 'react';
+import { useApp } from '../../context/AppContext';
+import { storage } from '../../services/storage';
+import {
+  Download,
+  Upload,
+  Database,
+  HardDrive,
+  FileJson,
+  Trash2,
+  Sun,
+  Moon,
+  Palette,
+} from 'lucide-react';
+
+export const SettingsView: React.FC = () => {
+  const {
+    theme,
+    setTheme,
+    tasks,
+    notes,
+    queries,
+    inbox,
+    dailyStandups,
+    pomodoroSessions,
+    endpoints,
+    secrets,
+    reloadAllData,
+    showToast,
+  } = useApp();
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleExportBackup = () => {
+    const backupData = storage.exportAllData();
+    const jsonString = JSON.stringify(backupData, null, 2);
+    const blob = new Blob([jsonString], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+
+    const dateStr = new Date().toISOString().split('T')[0];
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `devhub_backup_${dateStr}.json`;
+    a.click();
+
+    URL.revokeObjectURL(url);
+    showToast('Copia de seguridad descargada (.json)');
+  };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = event => {
+      try {
+        const parsed = JSON.parse(event.target?.result as string);
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('Formato inválido');
+        }
+
+        storage.importAllData(parsed);
+        reloadAllData();
+        showToast('¡Copia de seguridad restaurada correctamente!');
+      } catch (err: any) {
+        showToast('Error al importar archivo: ' + (err.message || 'JSON inválido'));
+      }
+    };
+    reader.readAsText(file);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleWipeAllData = () => {
+    if (
+      window.confirm(
+        '¿Confirmas que deseas limpiar todos los datos del workspace y comenzar totalmente desde 0?'
+      )
+    ) {
+      storage.clearAllData();
+      reloadAllData();
+      showToast('Workspace restablecido desde 0');
+    }
+  };
+
+  // Approximate localStorage payload size in KB
+  const approxBytes = new Blob([JSON.stringify(storage.exportAllData())]).size;
+  const approxKb = (approxBytes / 1024).toFixed(1);
+
+  const summaryItems = [
+    { label: 'Tareas', count: tasks.length },
+    { label: 'Apuntes', count: notes.length },
+    { label: 'Queries', count: queries.length },
+    { label: 'Inbox', count: inbox.length },
+    { label: 'Pomodoros', count: pomodoroSessions.length },
+    { label: 'Standups', count: dailyStandups.length },
+    { label: 'Endpoints', count: endpoints.length },
+    { label: 'Secretos', count: secrets.length },
+  ];
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-5">
+      {/* Header Info */}
+      <div className="liquid-glass rounded-2xl p-6 flex items-center gap-4">
+        <div className="p-3 bg-indigo-500/15 border border-indigo-500/25 rounded-2xl text-indigo-600 dark:text-indigo-400">
+          <Database className="w-6 h-6" />
+        </div>
+        <div>
+          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            Configuración y Respaldo de Datos
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Personaliza el tema Liquid Glass, exporta tu base de datos local en JSON y gestiona tu almacenamiento.
+          </p>
+        </div>
+      </div>
+
+      {/* Theme Selector */}
+      <div className="liquid-glass rounded-2xl p-6 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+          <Palette className="w-4.5 h-4.5 text-indigo-500 dark:text-indigo-400" />
+          <span>Apariencia (Liquid Glass)</span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <button
+            onClick={() => setTheme('light')}
+            className={`p-4 rounded-2xl border text-left transition flex items-center justify-between ${
+              theme === 'light'
+                ? 'bg-white/90 border-indigo-500 ring-2 ring-indigo-500/30 shadow-md'
+                : 'liquid-glass-subtle hover:bg-white/70 dark:hover:bg-white/10'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-500">
+                <Sun className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white">Tema Blanco / Claro</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Cristal traslúcido luminoso
+                </div>
+              </div>
+            </div>
+            {theme === 'light' && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white">
+                Activo
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTheme('dark')}
+            className={`p-4 rounded-2xl border text-left transition flex items-center justify-between ${
+              theme === 'dark'
+                ? 'bg-slate-900/90 border-indigo-500 ring-2 ring-indigo-500/30 shadow-md'
+                : 'liquid-glass-subtle hover:bg-white/70 dark:hover:bg-white/10'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-indigo-500/20 text-indigo-400">
+                <Moon className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white">Tema Oscuro</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Cristal nocturno profundo
+                </div>
+              </div>
+            </div>
+            {theme === 'dark' && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white">
+                Activo
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Backup and Restore Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Export Card */}
+        <div className="liquid-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-bold text-sm">
+              <Download className="w-4.5 h-4.5" />
+              <span>Exportar Respaldo (HU-13)</span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              Descarga un archivo <code className="font-mono">.json</code> con todas tus tareas, apuntes, queries, endpoints, secretos y métricas.
+            </p>
+          </div>
+
+          <button
+            onClick={handleExportBackup}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white rounded-xl text-sm font-semibold transition active:scale-95 shadow-md shadow-indigo-500/25"
+          >
+            <FileJson className="w-4 h-4" />
+            <span>Descargar Copia (.json)</span>
+          </button>
+        </div>
+
+        {/* Import Card */}
+        <div className="liquid-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-sm">
+              <Upload className="w-4.5 h-4.5" />
+              <span>Restaurar Copia</span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              Carga un archivo de respaldo previo para restaurar tus datos en este equipo o migrar desde otro navegador.
+            </p>
+          </div>
+
+          <div>
+            <input
+              type="file"
+              ref={fileInputRef}
+              accept=".json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 liquid-glass-subtle hover:bg-white/80 dark:hover:bg-white/10 text-slate-800 dark:text-slate-100 rounded-xl text-sm font-semibold transition active:scale-95"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Seleccionar Archivo</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Storage Breakdown Summary */}
+      <div className="liquid-glass rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <HardDrive className="w-4.5 h-4.5 text-indigo-500 dark:text-indigo-400" />
+            <span>Resumen de Datos en el Workspace</span>
+          </h3>
+          <span className="text-xs font-mono font-semibold px-2.5 py-1 rounded-full liquid-glass-subtle text-slate-600 dark:text-slate-300">
+            Tamaño: {approxKb} KB
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {summaryItems.map(item => (
+            <div key={item.label} className="p-3.5 liquid-glass-subtle rounded-xl">
+              <span className="text-slate-500 dark:text-slate-400 text-xs uppercase font-semibold">
+                {item.label}
+              </span>
+              <p className="text-2xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                {item.count}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* Reset / Clean to 0 */}
+        <div className="pt-4 border-t border-slate-900/10 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span className="text-sm font-bold text-rose-600 dark:text-rose-400">Limpiar Todo</span>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Elimina todos los datos guardados en LocalStorage para empezar desde 0.
+            </p>
+          </div>
+
+          <button
+            onClick={handleWipeAllData}
+            className="flex items-center gap-2 px-4 py-2 bg-rose-500/12 hover:bg-rose-600 text-rose-600 dark:text-rose-400 hover:text-white border border-rose-500/25 rounded-xl text-xs font-semibold transition self-start sm:self-auto"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>Limpiar Workspace (Desde 0)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
